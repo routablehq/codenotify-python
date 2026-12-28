@@ -40,19 +40,6 @@ GRAPHQL_GET_PR_COMMENTS = """
   }
 """
 
-GRAPHQL_GET_PR_COMMIT_COUNT = """
-  query CommitCount ($nodeId: ID!) {
-    node(id: $nodeId) {
-      ... on PullRequest {
-        commits {
-          totalCount
-        }
-      }
-    }
-  }
-"""
-
-
 GRAPHQL_ADD_PR_COMMENT = """
   mutation AddComment ($subjectId: ID!, $body: String!) {
     addComment(input: {
@@ -109,7 +96,14 @@ class GitHubGraphQLClient:
         if response.status_code != requests.codes.ok:
             raise Exception(f"GitHub GraphQL Non-200 Response: {response.text}")
 
-        return response.json()
+        result = response.json()
+        # GraphQL reports a refused or unresolvable query as 200 with `errors` and null data. Raise it here, so a
+        # token without `pull-requests` permission reads as "Resource not accessible by integration" rather than a
+        # TypeError on the null later.
+        if result.get("errors"):
+            raise Exception(f"GitHub GraphQL errors: {json.dumps(result['errors'])}")
+
+        return result
 
     @property
     def github_graphql_url(self):
@@ -133,11 +127,8 @@ class GitHubGraphQLClient:
 github_graphql_client = GitHubGraphQLClient()
 
 
-def get_changed_files(github_dir, pr_id, base_ref, head_ref):
+def get_changed_files(github_dir, commit_count, base_ref, head_ref):
     """ Get a collection of files changed in this branch. """
-
-    response = github_graphql_client.make_request(GRAPHQL_GET_PR_COMMIT_COUNT, {"nodeId": pr_id})
-    commit_count = response["data"]["node"]["commits"]["totalCount"]
 
     # fetch all latest commits
     _ = subprocess.run(["git", "-C", github_dir, "-c", "protocol.version=2", "fetch", "--deepen", str(commit_count)])
@@ -264,6 +255,8 @@ def main():
     head_ref = github_event_data["pull_request"]["head"]["sha"]
     pr_author = "@" + github_event_data["pull_request"]["user"]["login"]
     pr_id = github_event_data["pull_request"]["node_id"]
+    # The event payload already carries the commit count, so no API call (and no permission) is needed for it.
+    commit_count = github_event_data["pull_request"]["commits"]
 
     codepros_location = os.path.join(github_dir, CODEPROS_FILE)
 
@@ -274,7 +267,7 @@ def main():
         return
 
     pros = set()
-    for changed_file in get_changed_files(github_dir, pr_id, base_ref, head_ref):
+    for changed_file in get_changed_files(github_dir, commit_count, base_ref, head_ref):
         for code_pro_glob in code_pro_globs:
             if fnmatch(changed_file, code_pro_glob.glob):
                 print(f"Rule {code_pro_glob.glob} matches {changed_file}")

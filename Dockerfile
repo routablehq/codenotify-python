@@ -1,4 +1,4 @@
-FROM python:3.6.7-alpine as builder
+FROM python:3.12-alpine AS builder
 
 COPY requirements.txt /requirements.txt
 RUN pip install -r /requirements.txt

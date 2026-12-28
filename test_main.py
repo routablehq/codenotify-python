@@ -29,12 +29,9 @@ class TestGetChangedFiles(unittest.TestCase):
 
     @patch("subprocess.getoutput", return_value="")
     @patch("subprocess.run", return_value="")
-    @patch(
-        "main.github_graphql_client.make_request",
-        return_value={"data": {"node": {"commits": {"totalCount": 1}}}})
-    def test_no_files_returned(self, github_graphql, run, get_output):
+    def test_no_files_returned(self, run, get_output):
         files = get_changed_files("/",
-                                  "abc123",
+                                  1,
                                   "ffc33a2baaebb4aa1e8ab035f89050b186a2ad36",
                                   "d51184732797cbf1e3fc39b618e6f1688cc34a03")
 
@@ -43,12 +40,9 @@ class TestGetChangedFiles(unittest.TestCase):
 
     @patch("subprocess.getoutput", return_value="main.py\ntest_main.py")
     @patch("subprocess.run", return_value="")
-    @patch(
-        "main.github_graphql_client.make_request",
-        return_value={"data": {"node": {"commits": {"totalCount": 1}}}})
-    def test_multiple_files_returned(self, github_graphql, run, get_output):
+    def test_multiple_files_returned(self, run, get_output):
         files = get_changed_files("/",
-                                  "abc123",
+                                  1,
                                   "ffc33a2baaebb4aa1e8ab035f89050b186a2ad36",
                                   "d51184732797cbf1e3fc39b618e6f1688cc34a03")
 
@@ -168,6 +162,25 @@ class TestGitHubGraphQLClient(unittest.TestCase):
 
         self.assertTrue(str(ex.exception).startswith("GitHub GraphQL Non-200 Response"))
 
+    def test_errors_response(self):
+        """A refused query comes back 200 with `errors` and null data; it must not be returned as if it succeeded."""
+        os.environ[GITHUB_GRAPHQL_URL_ENV_VAR] = "errors"
+        os.environ[GITHUB_TOKEN_ENV_VAR] = "errors"
+        client = GitHubGraphQLClient()
+
+        with patch("requests.post") as requests_post_patch:
+            response_mock = MagicMock(status_code=200)
+            response_mock.json.return_value = {
+                "data": {"node": None},
+                "errors": [{"type": "FORBIDDEN", "message": "Resource not accessible by integration"}],
+            }
+            requests_post_patch.return_value = response_mock
+
+            with self.assertRaises(Exception) as ex:
+                client.make_request("---", {"a": "b"})
+
+        self.assertIn("Resource not accessible by integration", str(ex.exception))
+
     def test_valid_response(self):
         os.environ[GITHUB_GRAPHQL_URL_ENV_VAR] = "valid"
         os.environ[GITHUB_TOKEN_ENV_VAR] = "valid"
@@ -237,6 +250,7 @@ class TestMain(unittest.TestCase):
                 "draft": False,
                 "head": {"sha": "8ef970e3b8682ef36bf0bf1586999bafca42231e"},
                 "node_id": "MDExOlB1bGxSZXF1ZXN0NjU3NTE0MzY1",
+                "commits": 2,
                 "user": {"login": "@pro"}}}
 
     def setUp(self):
